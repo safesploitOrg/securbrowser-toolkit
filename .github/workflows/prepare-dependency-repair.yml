@@ -1,0 +1,73 @@
+name: Prepare dependency security candidate
+
+# Staging-only, read-only candidate generation. Normal CI audits the committed lock.
+on:
+  push:
+    branches: [staging]
+    paths:
+      - '.github/workflows/prepare-dependency-repair.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+      - name: Resolve patched development dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v$(cat .node-version)"
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf -- "$WORK_DIR"' EXIT
+          cp package.json package-lock.json "$WORK_DIR/"
+          cd "$WORK_DIR"
+          export npm_config_registry=https://registry.npmjs.org/
+          npm install --save-dev --save-exact --package-lock-only --ignore-scripts --no-audit --no-fund eslint@10.16.0
+          npm update cross-spawn minimatch --package-lock-only --ignore-scripts --no-audit --no-fund
+          node "$GITHUB_WORKSPACE/scripts/check-lockfile.mjs" "$WORK_DIR"
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+          const read = (path) => JSON.parse(readFileSync(path, "utf8"));
+          const original = read(process.env.GITHUB_WORKSPACE + "/package.json");
+          original.devDependencies.eslint = "10.16.0";
+          assert.deepEqual(read("package.json"), original);
+          const lock = read("package-lock.json");
+          for (const [path, entry] of Object.entries(lock.packages)) {
+            if (path.endsWith("/cross-spawn")) {
+              const [major, minor] = entry.version.split(".").map(Number);
+              assert.ok(major > 7 || (major === 7 && minor >= 1), "cross-spawn must be patched");
+            }
+            if (path.endsWith("/minimatch")) {
+              const [major, minor, patch] = entry.version.split(".").map(Number);
+              assert.ok(major > 11 || (major === 11 && (minor > 0 || patch >= 1)), "minimatch must be patched");
+            }
+          }
+          NODE
+          cp package-lock.json expected-lock.json
+          npm ci --ignore-scripts --no-audit --no-fund
+          cmp expected-lock.json package-lock.json
+          npm audit --audit-level=high --json > npm-audit.json
+          node --input-type=module -e 'import assert from "node:assert/strict"; import { readFileSync } from "node:fs"; const report = JSON.parse(readFileSync("npm-audit.json", "utf8")); assert.ok(report.metadata); for (const name of ["cross-spawn", "eslint", "minimatch"]) assert.equal(report.vulnerabilities[name], undefined, name);'
+          mkdir -p "$GITHUB_WORKSPACE/lockfile-artifact"
+          cp package.json package-lock.json npm-audit.json "$GITHUB_WORKSPACE/lockfile-artifact/"
+          cd "$GITHUB_WORKSPACE/lockfile-artifact"
+          git rev-parse HEAD > SOURCE_COMMIT
+          node --version > TOOLCHAIN
+          npm --version >> TOOLCHAIN
+          sha256sum package.json package-lock.json npm-audit.json SOURCE_COMMIT TOOLCHAIN > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-security-candidate
+          path: lockfile-artifact/
+          if-no-files-found: error
+          retention-days: 7
