@@ -86,6 +86,7 @@ jobs:
           path: verification-reports/wasm-runtime-tests.txt
           if-no-files-found: warn
           retention-days: 14
+      # Bind the tested public build to its exact source revision for promotion.
       - name: Package candidate and integrity manifest
         run: |
           mkdir -p release-bundle
