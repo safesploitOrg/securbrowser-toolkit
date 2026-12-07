@@ -62,6 +62,10 @@ npm run test:interop
 
 The harness starts and stops its own loopback HTTP server at port 4174. It exercises actual Chromium and native 7-Zip; no production or GitHub deployment is involved. On supported Linux use `npx playwright install --with-deps chromium` if the system libraries are absent. See the full matrix below for Firefox/WebKit and accessibility coverage.
 
+## Git identity verification
+
+`npm run test:unit` now requires a trusted Git executable supporting SHA-1 and SHA-256 repositories, `--no-replace-objects`, `--no-lazy-fetch` and `rev-parse --show-object-format=storage|output` (local reference Git 2.47.3). `node --test tests/unit/git-oid.test.js tests/unit/pages-policy.test.js tests/unit/tooling-config.test.js` exercises real temporary repositories, independent provider contexts and negative identity/promotion cases without credentials or network access. GitHub CI additionally uses read-only REST metadata and exact upstream commit resolution when recording/verifying the candidate identity. Mocked API tests are not proof of hosted compatibility. Retain the existing native/browser and cryptographic tests.
+
 ## Commands
 
 ```bash

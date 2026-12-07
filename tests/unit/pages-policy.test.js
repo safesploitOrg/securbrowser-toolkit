@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { artifactIsReady, checkApproval, checkEnvironment, checkMainPush } from "../../scripts/check-pages-policy.mjs";
+import { artifactIsReady, checkApproval, checkEnvironment, checkMainPush, checkRunIdentity } from "../../scripts/check-pages-policy.mjs";
 
 const COMMIT = "a".repeat(40);
-const CONTEXT = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", GITHUB_SHA: COMMIT };
+const CONTEXT = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", GITHUB_REPOSITORY: "safesploitOrg/securbrowser-toolkit", GITHUB_RUN_ID: "100", GITHUB_SHA: COMMIT };
+const IDENTITY = { repository: "github.com/safesploitorg/securbrowser-toolkit", object_format: "sha1", commit_oid: COMMIT };
 const ENVIRONMENT = {
   id: 123,
   name: "github-pages",
@@ -17,11 +18,26 @@ const ARTIFACT = { id: 456, name: "github-pages-100-1", expired: false, digest: 
 
 describe("Pages promotion policy", () => {
   it("allows only a current main push, not PRs, dispatches or superseded revisions", () => {
-    checkMainPush(CONTEXT, COMMIT);
+    checkMainPush(CONTEXT, COMMIT, IDENTITY);
     for (const context of [{ ...CONTEXT, GITHUB_EVENT_NAME: "pull_request" }, { ...CONTEXT, GITHUB_EVENT_NAME: "workflow_dispatch" }, { ...CONTEXT, GITHUB_REF: "refs/heads/staging" }, { ...CONTEXT, GITHUB_REF: "refs/tags/main" }]) {
-      assert.throws(() => checkMainPush(context, COMMIT), /current main-push/);
+      assert.throws(() => checkMainPush(context, COMMIT, IDENTITY), /current main-push/);
     }
-    assert.throws(() => checkMainPush(CONTEXT, "b".repeat(40)), /current main-push/);
+    assert.throws(() => checkMainPush(CONTEXT, "b".repeat(40), IDENTITY), /current main-push/);
+  });
+
+  it("binds the approval run to the verified full source identity in either object format", () => {
+    for (const [format, length] of [["sha1", 40], ["sha256", 64]]) {
+      const oid = "c".repeat(length);
+      const identity = { ...IDENTITY, object_format: format, commit_oid: oid };
+      const env = { ...CONTEXT, GITHUB_SHA: oid };
+      const repo = { full_name: env.GITHUB_REPOSITORY };
+      const run = { id: 100, event: "push", head_branch: "main", repository: repo, head_repository: repo, head_sha: oid };
+      checkMainPush(env, oid, identity);
+      checkRunIdentity(run, env, identity);
+      for (const changed of [{ ...run, id: 101 }, { ...run, event: "pull_request" }, { ...run, head_branch: "staging" }, { ...run, head_sha: "b".repeat(length) }, { ...run, head_repository: { full_name: "other/project" } }]) assert.throws(() => checkRunIdentity(changed, env, identity));
+      for (const bad of ["0".repeat(length), oid.slice(1), oid + "\n", oid.toUpperCase()]) assert.throws(() => checkMainPush({ ...env, GITHUB_SHA: bad }, bad, { ...identity, commit_oid: bad }));
+      assert.throws(() => checkMainPush(env, oid, { ...identity, repository: "github.com/other/project" }));
+    }
   });
 
   it("requires an existing environment, a direct human reviewer and a main-only policy", () => {

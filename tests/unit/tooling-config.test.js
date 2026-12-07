@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { workflowPins } from "../../scripts/git-oid.mjs";
 
 const PACKAGE = JSON.parse(readFileSync("package.json", "utf8"));
 const HTML_VALIDATE = JSON.parse(readFileSync(".htmlvalidate.json", "utf8"));
@@ -27,7 +28,7 @@ describe("tooling configuration", () => {
     assert.match(NODE_VERSION, /^\d+\.\d+\.\d+$/);
     assert.match(CI_WORKFLOW, /node-version-file: \.node-version/);
     for (const workflow of [CI_WORKFLOW, DEPLOY_WORKFLOW, BOOTSTRAP_WORKFLOW]) {
-      for (const match of workflow.matchAll(/uses: (?!\.\/)[^\s@]+@([^\s]+)/g)) assert.match(match[1], /^[a-f0-9]{40}$/);
+      assert.ok(workflowPins(workflow).length > 0);
     }
   });
 
@@ -111,4 +112,11 @@ it("real WASM regressions gate candidate packaging", () => {
   assert.match(step, /set -euo pipefail/);
   assert.match(step, /npm run test:wasm/);
   assert.doesNotMatch(step, /continue-on-error|if:|\|\| true/);
+});
+
+it("requires scoped Git identity checks before packaging, interop and promotion", () => {
+  assert.match(CI_WORKFLOW, /node scripts\/check-git-identity\.mjs record release-bundle\/SOURCE_IDENTITY\.json/);
+  assert.match(CI_WORKFLOW.split(/^  interoperability:$/m)[1], /node scripts\/check-git-identity\.mjs verify release-bundle\/SOURCE_IDENTITY\.json/);
+  assert.match(DEPLOY_WORKFLOW, /node scripts\/check-git-identity\.mjs verify release-bundle\/SOURCE_IDENTITY\.json/);
+  assert.match(DEPLOY_WORKFLOW, /EXPECTED_SOURCE_IDENTITY: \$\{\{ needs\.prepare\.outputs\.source_identity \}\}/);
 });

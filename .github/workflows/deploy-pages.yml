@@ -22,6 +22,7 @@ jobs:
       actions: read
     outputs:
       environment_id: ${{ steps.policy.outputs.environment_id }}
+      source_identity: ${{ steps.policy.outputs.source_identity }}
       pages_artifact_id: ${{ steps.pages.outputs.artifact_id }}
       pages_artifact_name: ${{ steps.package.outputs.name }}
       tar_sha256: ${{ steps.package.outputs.tar_sha256 }}
@@ -45,9 +46,12 @@ jobs:
           merge-multiple: true
           path: release-bundle
       - name: Verify exact candidate and complete file inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          node scripts/check-git-identity.mjs verify release-bundle/SOURCE_IDENTITY.json
           test "$(cat release-bundle/SOURCE_COMMIT)" = "$GITHUB_SHA"
           cd release-bundle
           test -f public/.nojekyll
@@ -79,7 +83,7 @@ jobs:
           printf 'name=github-pages-%s-%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           printf 'tar_sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/artifact.tar" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
           printf 'wasm_sha256=%s\n' "$(sha256sum release-bundle/public/vendor/sevenzip-wasm/sevenzip-wasm.wasm | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
-          printf '### Pages candidate\n\nCommit: `%s`\n\nCI run: `%s`\n\nReview the CI evidence and outstanding browser exception before approving.\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          printf '### Pages candidate\n\nRepository: `%s`\n\nObject format: `%s`\n\nCommit: `%s`\n\nCI run: `%s`\n\nReview the CI evidence and outstanding browser exception before approving.\n' "$GITHUB_REPOSITORY" "$(git rev-parse --show-object-format=output)" "$GITHUB_SHA" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
     name: Deploy Pages (human approval)
@@ -106,6 +110,7 @@ jobs:
       - name: Verify approval, artifact availability and current main revision
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_SOURCE_IDENTITY: ${{ needs.prepare.outputs.source_identity }}
           EXPECTED_ENVIRONMENT_ID: ${{ needs.prepare.outputs.environment_id }}
           PAGES_ARTIFACT_ID: ${{ needs.prepare.outputs.pages_artifact_id }}
           PAGES_ARTIFACT_NAME: ${{ needs.prepare.outputs.pages_artifact_name }}
