@@ -17,6 +17,7 @@ Profiles B+D, T2. This checklist records evidence, not approval by the authoring
 - [ ] Native 7-Zip interoperability, including both directions, single-file and empty-file cases, all compression levels, negative controls and byte comparisons. Native-only diagnostics are insufficient.
 - [ ] Manual keyboard/focus, 200% zoom and screen reader review; record results and outstanding accessibility issues.
 - [ ] Verify public artifact, deployment boundary, rollback and post-deployment smoke plan.
+- [ ] For the RC.2 identity trial, review real dual-format Git tests, hosted provider format/commit resolution, `SOURCE_IDENTITY.json`, exact run/commit binding and unchanged SHA-256 artifact checks. Do not claim hosted SHA-256 repository compatibility without representative hosted evidence.
 
 ## Browser CI pause — pending release disposition
 

@@ -4,15 +4,22 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { repositoryIdentity, requireMatchingCommitIdentity, verifySourceIdentity } from "./git-oid.mjs";
+
 const ENVIRONMENT = "github-pages";
 const API = "https://api.github.com";
-const SHA = /^[a-f0-9]{40}$/;
 const ID = /^\d+$/;
 
-export function checkMainPush({ GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_SHA }, currentSha) {
-  if (GITHUB_EVENT_NAME !== "push" || GITHUB_REF !== "refs/heads/main" || !SHA.test(GITHUB_SHA || "") || currentSha !== GITHUB_SHA) {
+export function checkMainPush({ GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_REPOSITORY, GITHUB_SHA }, currentSha, identity) {
+  if (GITHUB_EVENT_NAME !== "push" || GITHUB_REF !== "refs/heads/main" || currentSha !== GITHUB_SHA) {
     throw new Error("Only the current main-push revision may be promoted. Cancel stale runs.");
   }
+  requireMatchingCommitIdentity({ repository: repositoryIdentity(GITHUB_REPOSITORY), object_format: identity.object_format, commit_oid: GITHUB_SHA }, identity);
+}
+
+export function checkRunIdentity(run, env, identity) {
+  if (String(run?.id) !== env.GITHUB_RUN_ID || run.event !== "push" || run.head_branch !== "main" || repositoryIdentity(run.repository?.full_name) !== identity.repository) throw new Error("Approval run identity mismatch.");
+  requireMatchingCommitIdentity({ repository: repositoryIdentity(run.head_repository?.full_name), object_format: identity.object_format, commit_oid: run.head_sha }, identity);
 }
 
 export function checkEnvironment(environment, branches) {
@@ -69,21 +76,24 @@ function createApi(env) {
 async function main(env, mode) {
   if (mode !== "prepare" && mode !== "deploy") throw new Error("Usage: check-pages-policy.mjs prepare|deploy");
   if (!ID.test(env.GITHUB_RUN_ID || "")) throw new Error("Missing workflow run ID.");
+  const identity = await verifySourceIdentity(env);
   const api = createApi(env);
+  const run = `/actions/runs/${env.GITHUB_RUN_ID}`;
+  checkRunIdentity(await api(run), env, identity);
   const branch = await api("/branches/main");
-  checkMainPush(env, branch.commit?.sha);
+  checkMainPush(env, branch.commit?.sha, identity);
   const environment = await api(`/environments/${ENVIRONMENT}`);
   // Check the rule before requesting custom branch policies (404 otherwise).
   if (environment?.deployment_branch_policy?.custom_branch_policies !== true) throw new Error("Configure github-pages selected deployment branches with main only.");
   const branches = await api(`/environments/${ENVIRONMENT}/deployment-branch-policies?per_page=100`);
   const policy = checkEnvironment(environment, branches);
   if (mode === "prepare") {
-    appendFileSync(env.GITHUB_OUTPUT, `environment_id=${policy.id}\n`);
+    appendFileSync(env.GITHUB_OUTPUT, `environment_id=${policy.id}\nsource_identity=${JSON.stringify(identity)}\n`);
     console.log("PASS: protected main-only github-pages environment with a required individual reviewer.");
     return;
   }
   if (String(policy.id) !== env.EXPECTED_ENVIRONMENT_ID) throw new Error("Production environment changed since candidate preparation.");
-  const run = `/actions/runs/${env.GITHUB_RUN_ID}`;
+  requireMatchingCommitIdentity(JSON.parse(env.EXPECTED_SOURCE_IDENTITY), identity);
   const reviewer = checkApproval(await api(`${run}/approvals`), policy);
   const name = env.PAGES_ARTIFACT_NAME;
   const id = env.PAGES_ARTIFACT_ID;
@@ -93,7 +103,7 @@ async function main(env, mode) {
   for (let attempt = 1; attempt <= 12; attempt += 1) {
     if (artifactIsReady(await api(`${run}/artifacts?name=${encodeURIComponent(name)}&per_page=100`), name, id)) {
       const head = await api("/branches/main");
-      checkMainPush(env, head.commit?.sha);
+      checkMainPush(env, head.commit?.sha, identity);
       console.log(`PASS: recorded environment approval by ${reviewer}; exact Pages artifact ${id} is visible for this run.`);
       return;
     }

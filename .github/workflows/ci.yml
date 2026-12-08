@@ -86,12 +86,16 @@ jobs:
           path: verification-reports/wasm-runtime-tests.txt
           if-no-files-found: warn
           retention-days: 14
+      # Bind the tested public build to its exact source revision for promotion.
       - name: Package candidate and integrity manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p release-bundle
           cp -a public release-bundle/public
           cp .cache/sevenzip-wasm.zip release-bundle/vendor-source.zip
           git rev-parse HEAD > release-bundle/SOURCE_COMMIT
+          node scripts/check-git-identity.mjs record release-bundle/SOURCE_IDENTITY.json
           (cd release-bundle && find public -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: candidate
@@ -210,7 +214,10 @@ jobs:
   #         merge-multiple: true
   #         path: release-bundle
   #     - name: Verify and use the exact candidate
+  #       env:
+  #         GH_TOKEN: ${{ github.token }}
   #       run: |
+  #         node scripts/check-git-identity.mjs verify release-bundle/SOURCE_IDENTITY.json
   #         test "$(cat release-bundle/SOURCE_COMMIT)" = "$GITHUB_SHA"
   #         (cd release-bundle && sha256sum -c --strict SHA256SUMS)
   #         mv public public-source
@@ -254,7 +261,10 @@ jobs:
           merge-multiple: true
           path: release-bundle
       - name: Verify and use the exact candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          node scripts/check-git-identity.mjs verify release-bundle/SOURCE_IDENTITY.json
           test "$(cat release-bundle/SOURCE_COMMIT)" = "$GITHUB_SHA"
           (cd release-bundle && sha256sum -c --strict SHA256SUMS)
           mv public public-source
